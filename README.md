@@ -2,8 +2,8 @@
 Hiking app group project for CSCI 5250 -- Human Centered Computing
 
 ## Apps To Investigate (manually)
--AllTrails - iOS, Android
--Gaia GPS - iOS, Android
+- AllTrails - iOS, Android
+- Gaia GPS - iOS, Android
 Hiking Project - iOS, Android
 FarOut - iOS, Android
 Avenza Maps - iOS, Android
