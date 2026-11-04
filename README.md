@@ -1,6 +1,16 @@
 # hiking-app
 Hiking app group project for CSCI 5250 -- Human Centered Computing
 
+## Trailbound Android prototype
+
+Open this repository folder in Android Studio, let Gradle sync, and run the app on an emulator or Android device running Android 10 or later. Install Android SDK 36 if prompted.
+
+The prototype includes nearby trail search, list and map views, filters, trail details, saved trails, foreground hike recording, trip summaries, dark appearance, and metric units. It uses MapLibre, OpenFreeMap, and OpenStreetMap data through public Overpass endpoints. No API key is required.
+
+For nearby results, allow location access and use the map's centering button. On an emulator, set a location in Extended Controls. Trail searches and the standard basemap require internet access; public trail services may take time to respond.
+
+Map downloads, topographic and satellite basemaps, and background recording are not implemented. Trail results can represent mapped segments, and some metadata is missing. Saved trails and trip summaries are stored on the device.
+
 ## Apps To Investigate (manually):
 - AllTrails - iOS, Android
 - Gaia GPS - iOS, Android
