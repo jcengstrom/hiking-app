@@ -3,19 +3,23 @@ package com.example.hikingapp
 import android.app.Application
 import android.content.Context
 import android.location.Geocoder
-import android.os.SystemClock
+import android.content.Intent
 import androidx.compose.runtime.*
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
-import org.json.JSONArray
+import androidx.core.content.ContextCompat
 
 class TrailboundViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("trailbound", Context.MODE_PRIVATE)
+    private val recorder = HikeRecorder.get(application)
+    val offline = OfflineMaps(application)
+    private val elevations = ElevationRepository(application)
+    private val nearby = NearbyTrails(application)
     var saved by mutableStateOf(decodeTrails(preferences.getString("saved_trails", "[]") ?: "[]")); private set
-    var trips by mutableStateOf(decodeTrips(preferences.getString("trips", "[]") ?: "[]")); private set
-    var active by mutableStateOf(sessionFromJson(preferences.getString("active_hike", "") ?: "")); private set
+    val trips get() = recorder.trips
+    val active get() = recorder.active
     var dark by mutableStateOf(preferences.getBoolean("dark", false)); private set
     var metric by mutableStateOf(preferences.getBoolean("metric", false)); private set
     var mapType by mutableStateOf(MapType.entries.find { it.name == preferences.getString("map_type", "") } ?: MapType.STANDARD); private set
@@ -26,25 +30,35 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
     var query by mutableStateOf("")
     var showMap by mutableStateOf(false)
     var trails by mutableStateOf(emptyList<Trail>()); private set
-    var location by mutableStateOf<Coordinates?>(null); private set
+    val location get() = recorder.location
     var locating by mutableStateOf(false); private set
     var locationError by mutableStateOf<String?>(null); private set
     var recenterRequest by mutableIntStateOf(0); private set
     var searchCenter by mutableStateOf<Coordinates?>(null); private set
+    var mapCenter by mutableStateOf<Coordinates?>(null); private set
+    var mapZoom by mutableDoubleStateOf(12.5); private set
+    var mapFocusRequest by mutableIntStateOf(0); private set
     var searchLabel by mutableStateOf("Choose your starting point"); private set
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var detailTrail by mutableStateOf<Trail?>(null)
-    var elapsed by mutableLongStateOf(active?.elapsedMillis ?: 0); private set
-    var remaining by mutableStateOf<Double?>(null); private set
-    var trackingMessage by mutableStateOf("Waiting for GPS"); private set
+    var elevationLoading by mutableStateOf(false); private set
+    var elevationError by mutableStateOf<String?>(null); private set
+    val elapsed get() = recorder.elapsed
+    val remaining get() = recorder.remaining
+    val heading get() = recorder.heading
+    val trackingMessage get() = recorder.message
     private var searchJob: Job? = null
     private var searchVersion = 0
-    private var trackingJob: Job? = null
-    private var timerJob: Job? = null
-    private var lastFix: LocationFix? = null
-    val visibleTrails get() = filterTrails(trails, filters, query, location)
-    val searchRadius get() = filters.radiusMeters ?: 10_000.0
+    private var elevationJob: Job? = null
+    private var lastSearchRadius = 10_000.0
+    private var viewportRadius = 10_000.0
+    val visibleTrails: List<Trail> by derivedStateOf {
+        val candidates = if (filters.downloadedOnly) (saved + offline.trails.values).distinctBy { it.id } else trails
+        val ready = candidates.filter { offline.isReady(it) }.map { it.id }.toSet()
+        filterTrails(candidates, filters, if (showMap) "" else query, location, ready)
+    }
+    val searchRadius get() = filters.radiusMeters ?: if (showMap) viewportRadius else 10_000.0
 
     fun updateDark(value: Boolean) { dark = value; preferences.edit { putBoolean("dark", value) } }
     fun updateMetric(value: Boolean) { metric = value; preferences.edit { putBoolean("metric", value) } }
@@ -57,6 +71,37 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
         saved = if (saved.any { it.id == trail.id }) saved.filterNot { it.id == trail.id } else saved + trail
         preferences.edit { putString("saved_trails", encodeTrails(saved)) }
     }
+    fun download(trail: Trail, type: MapType) {
+        if (saved.none { it.id == trail.id }) {
+            saved = saved + trail
+            preferences.edit { putString("saved_trails", encodeTrails(saved)) }
+        }
+        offline.download(trail, type)
+    }
+    fun openTrail(trail: Trail) {
+        elevationJob?.cancel()
+        detailTrail = trail.copy(elevation = elevations.cached(trail))
+        elevationError = null
+        elevationLoading = false
+        if (trail.canNavigate && detailTrail?.elevation == null) loadElevation()
+    }
+    fun loadElevation() {
+        val trail = detailTrail ?: return
+        elevationJob?.cancel()
+        elevationJob = viewModelScope.launch {
+            elevationLoading = true
+            elevationError = null
+            try {
+                val profile = elevations.load(trail)
+                if (detailTrail?.id == trail.id) detailTrail = trail.copy(elevation = profile)
+                trails = trails.map { if (it.id == trail.id) it.copy(elevation = profile) else it }
+                saved = saved.map { if (it.id == trail.id) it.copy(elevation = profile) else it }
+                preferences.edit { putString("saved_trails", encodeTrails(saved)) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (exception: Exception) { elevationError = "Couldn't load elevation. Try again." }
+            finally { if (detailTrail?.id == trail.id) elevationLoading = false }
+        }
+    }
     fun applyFilters(value: TrailFilters) {
         val changedArea = filters.distance != value.distance
         filters = value
@@ -68,7 +113,7 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
             locating = true
             locationError = null
             try {
-                location = currentFix(getApplication()).point
+                recorder.location = currentFix(getApplication()).point
                 recenterRequest++
                 if (searchNearby) searchArea(location!!, "Near your location")
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -78,10 +123,23 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
             finally { locating = false }
         }
     }
-    fun searchArea(center: Coordinates, label: String = "Map area") = search {
+    fun viewportChanged(center: Coordinates, radius: Double, zoom: Double) {
+        mapCenter = center
+        mapZoom = zoom
+        viewportRadius = radius.coerceIn(1500.0, 25_000.0)
+        val requestedRadius = searchRadius
+        if (searchCenter?.distanceTo(center)?.let { it < maxOf(250.0, requestedRadius * 0.15) } == true &&
+            kotlin.math.abs(lastSearchRadius - requestedRadius) < lastSearchRadius * 0.25) return
+        val label = if (radius > 25_000 && filters.radiusMeters == null) "Within ${formatDistance(viewportRadius, metric)} of map center" else "Map area"
+        searchArea(center, label, moveCamera = false)
+    }
+    fun searchArea(center: Coordinates, label: String = "Map area", moveCamera: Boolean = true) {
+        if (moveCamera) { mapCenter = center; mapZoom = 12.5; mapFocusRequest++ }
+        val radius = searchRadius
         searchCenter = center
         searchLabel = label
-        NearbyTrails.load(center, searchRadius)
+        lastSearchRadius = radius
+        search { loadTrails(center, radius) }
     }
     @Suppress("DEPRECATION")
     fun searchPlace() {
@@ -93,10 +151,23 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
                 ?: throw IllegalStateException("No matching place. Try a city or search the map.")
             val center = Coordinates(match.latitude, match.longitude)
             searchCenter = center
+            mapCenter = center
+            mapZoom = 12.5
+            mapFocusRequest++
             searchLabel = match.locality ?: match.featureName ?: place
             query = ""
-            NearbyTrails.load(center, searchRadius)
+            loadTrails(center, searchRadius)
         }
+    }
+    private suspend fun loadTrails(center: Coordinates, radius: Double): List<Trail> {
+        val local = (saved + offline.trails.values).distinctBy { it.id }.filter { it.distanceFrom(center) <= radius }
+        fun includeSaved(results: List<Trail>) = (results + local).distinctBy { it.id }
+        trails = includeSaved(trails).filter { it.distanceFrom(center) <= radius }
+        val results = nearby.load(center, radius) { cached ->
+            val results = cached.map { it.copy(elevation = elevations.cached(it)) }
+            withContext(Dispatchers.Main) { trails = includeSaved(results) }
+        }
+        return includeSaved(results)
     }
     private fun search(block: suspend () -> List<Trail>) {
         searchJob?.cancel()
@@ -104,90 +175,43 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
         searchJob = viewModelScope.launch {
             loading = true
             error = null
-            trails = emptyList()
-            try { trails = block() }
+            try {
+                val results = block()
+                trails = withContext(Dispatchers.IO) { results.map { it.copy(elevation = elevations.cached(it)) } }
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (exception: IllegalStateException) { error = exception.message }
             catch (exception: SecurityException) { permissionDenied() }
-            catch (exception: Exception) { error = "Couldn't load trails. Try again." }
+            catch (exception: Exception) { error = if (trails.isEmpty()) "Trail search is busy. Try again shortly." else "Trail search is busy. Showing previously loaded trails." }
             finally { if (version == searchVersion) loading = false }
         }
     }
-    fun startHike(trail: Trail) {
-        if (active != null || !trail.canNavigate) return
-        active = HikeSession(trail, System.currentTimeMillis(), runningSince = SystemClock.elapsedRealtime())
-        elapsed = 0
-        remaining = null
-        beginTracking()
+    fun startHike(trail: Trail?, offlineAreaId: String?): Boolean {
+        if (active != null || trail?.canNavigate == false) return false
+        if (!hasLocationPermission(getApplication())) { permissionDenied(); return false }
+        recorder.start(trail, offlineAreaId)
+        return resumeHike()
+    }
+    fun resumeHike(): Boolean {
+        if (active == null) return false
+        return try {
+            ContextCompat.startForegroundService(getApplication(), Intent(getApplication(), HikeRecordingService::class.java)
+                .setAction(HikeRecordingService.RESUME))
+            true
+        } catch (exception: RuntimeException) {
+            recorder.pause("Allow location access and resume from the app")
+            false
+        }
     }
     fun pauseHike() {
-        active = active?.pause(SystemClock.elapsedRealtime())
-        elapsed = active?.elapsedMillis ?: 0
-        trackingJob?.cancel()
-        timerJob?.cancel()
-        lastFix = null
-        persistActive()
-    }
-    fun resumeHike() {
-        active = active?.resume(SystemClock.elapsedRealtime()) ?: return
-        beginTracking()
+        if (recorder.serviceRunning) getApplication<Application>().startService(
+            Intent(getApplication(), HikeRecordingService::class.java).setAction(HikeRecordingService.PAUSE))
+        else recorder.pause()
     }
     fun endHike() {
-        pauseHike()
-        val finished = active ?: return
-        trips = listOf(finished) + trips
-        active = null
-        remaining = null
-        preferences.edit {
-            remove("active_hike")
-            putString("trips", JSONArray(trips.map { it.toJson(0) }).toString())
-        }
+        if (recorder.serviceRunning) getApplication<Application>().startService(
+            Intent(getApplication(), HikeRecordingService::class.java).setAction(HikeRecordingService.END))
+        else recorder.finish()
     }
-    private fun beginTracking() {
-        trackingJob?.cancel()
-        timerJob?.cancel()
-        lastFix = null
-        trackingMessage = "Waiting for GPS · timer running"
-        persistActive()
-        timerJob = viewModelScope.launch {
-            while (isActive) {
-                elapsed = active?.elapsedAt(SystemClock.elapsedRealtime()) ?: 0
-                delay(1000)
-            }
-        }
-        trackingJob = viewModelScope.launch {
-            while (isActive) {
-                try {
-                    val fix = currentFix(getApplication())
-                    location = fix.point
-                    if (fix.accuracy > 50 || fix.accuracy <= 0) {
-                        lastFix = null
-                        remaining = null
-                        trackingMessage = "Approximate location · timer running"
-                    } else {
-                        val previous = lastFix
-                        val distance = previous?.point?.distanceTo(fix.point)
-                        val seconds = previous?.let { (fix.timeMillis - it.timeMillis) / 1000.0 }
-                        if (distance != null && seconds != null && seconds > 0 && seconds <= 30 && distance / seconds <= 4 && distance >= 5) {
-                            active = active?.copy(distanceMeters = (active?.distanceMeters ?: 0.0) + distance)
-                        } else if (active?.distanceMeters == null) active = active?.copy(distanceMeters = 0.0)
-                        if (previous == null || distance == null || distance >= 5 || seconds == null || seconds !in 0.0..30.0) lastFix = fix
-                        remaining = active?.let { remainingOnRoute(it.trail.path, fix.point) }
-                        trackingMessage = if (remaining == null) "Off route · timer running"
-                            else "Recording · GPS ±${fix.accuracy.toInt()} m"
-                    }
-                    persistActive()
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (exception: Exception) {
-                    lastFix = null
-                    remaining = null
-                    trackingMessage = "Waiting for GPS · timer running"
-                }
-                delay(5000)
-            }
-        }
-    }
-    private fun persistActive() {
-        preferences.edit { putString("active_hike", active?.toJson(SystemClock.elapsedRealtime())?.toString() ?: "") }
-    }
+    override fun onCleared() { offline.close(); super.onCleared() }
 }

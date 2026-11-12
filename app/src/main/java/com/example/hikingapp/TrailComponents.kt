@@ -1,6 +1,7 @@
 package com.example.hikingapp
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -26,10 +27,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
+fun TrailTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    TextButton(onClick, modifier, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), content = content)
+}
+
+@Composable
+fun TrailOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    OutlinedButton(onClick, modifier, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), content = content)
+}
+
+@Composable
 fun RouteThumbnail(trail: Trail?, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.primary
-    val path = trail?.path.orEmpty()
-    Box(modifier.background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+    val segments = trail?.segments.orEmpty()
+    val path = segments.flatten()
+    Box(modifier.background(MaterialTheme.colorScheme.onSurface), contentAlignment = Alignment.Center) {
         if (path.size >= 2) {
             Canvas(Modifier.fillMaxSize().padding(20.dp)) {
                 val minX = path.minOf { it.longitude }
@@ -42,9 +54,11 @@ fun RouteThumbnail(trail: Trail?, modifier: Modifier = Modifier) {
                     (size.height - ((point.latitude - minY) * scale + (size.height - height * scale) / 2)).toFloat()
                 )
                 val line = Path()
-                path.forEachIndexed { index, point ->
-                    val offset = position(point)
-                    if (index == 0) line.moveTo(offset.x, offset.y) else line.lineTo(offset.x, offset.y)
+                segments.forEach { segment ->
+                    segment.forEachIndexed { index, point ->
+                        val offset = position(point)
+                        if (index == 0) line.moveTo(offset.x, offset.y) else line.lineTo(offset.x, offset.y)
+                    }
                 }
                 drawPath(line, color, style = Stroke(width = 4.dp.toPx()))
                 drawCircle(color, 5.dp.toPx(), position(path.first()))
@@ -56,9 +70,9 @@ fun RouteThumbnail(trail: Trail?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun OfflineStatus(modifier: Modifier = Modifier) {
+fun OfflineStatus(state: OfflineMapState?, modifier: Modifier = Modifier) {
     Surface(modifier, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Text("Online map", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
+        Text(state?.label ?: "Online map", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -66,13 +80,14 @@ fun OfflineStatus(modifier: Modifier = Modifier) {
 fun SaveButton(trail: Trail, saved: Boolean, onClick: () -> Unit) {
     IconToggleButton(checked = saved, onCheckedChange = { onClick() }, modifier = Modifier.size(48.dp)) {
         Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            if (saved) "Remove ${trail.name} from saved" else "Save ${trail.name}", tint = MaterialTheme.colorScheme.primary)
+            if (saved) "Remove ${trail.name} from saved" else "Save ${trail.name}", tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
-fun TrailCard(trail: Trail, location: Coordinates?, metric: Boolean, saved: Boolean, onOpen: () -> Unit, onSave: () -> Unit) {
-    Card(onClick = onOpen, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+fun TrailCard(trail: Trail, location: Coordinates?, metric: Boolean, saved: Boolean, onOpen: () -> Unit, onSave: () -> Unit, offline: OfflineMapState? = null) {
+    Card(onClick = onOpen, shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 RouteThumbnail(trail, Modifier.size(72.dp).clip(MaterialTheme.shapes.medium))
@@ -85,8 +100,8 @@ fun TrailCard(trail: Trail, location: Coordinates?, metric: Boolean, saved: Bool
             }
             TrailMetrics(trail, location, metric)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                OfflineStatus()
-                Text("View details  →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                OfflineStatus(offline)
+                Text("View details  →", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -97,12 +112,12 @@ fun TrailMetrics(trail: Trail, location: Coordinates?, metric: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Metric(trail.lengthLabel, trail.lengthMeters?.let { formatDistance(it, metric) } ?: "—", Modifier.weight(1f))
-            Metric("Elevation gain", trail.elevationGain?.let { if (metric) "${it.toInt()} m" else "${(it * 3.28084).toInt()} ft" } ?: "—", Modifier.weight(1f))
+            Metric("Elevation gain", formatElevation(trail.gain, metric), Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Metric("Estimated time", trail.estimatedMinutes?.let { "~${formatDuration(it * 60_000L)}" } ?: "—", Modifier.weight(1f))
-            Metric("Trailhead · straight-line", if (trail.trailhead == null) "—" else location?.let {
-                formatDistance(it.distanceTo(trail.trailhead), metric)
+            Metric("Distance from me", location?.let {
+                formatDistance(trail.distanceFrom(it), metric)
             } ?: "—", Modifier.weight(1f))
         }
     }
@@ -127,8 +142,8 @@ fun InfoNotice(text: String, modifier: Modifier = Modifier) {
 fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(Icons.Default.Place, null, Modifier.padding(20.dp).size(28.dp), tint = MaterialTheme.colorScheme.primary)
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.onSurface) {
+            Icon(Icons.Default.Place, null, Modifier.padding(20.dp).size(28.dp), tint = MaterialTheme.colorScheme.surface)
         }
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(body, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,11 +152,11 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, actio
 }
 
 @Composable
-fun SettingRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SettingRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     ListItem(
-        modifier = Modifier.heightIn(min = 64.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        modifier = Modifier.heightIn(min = 64.dp).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
         headlineContent = { Text(title) }, supportingContent = { Text(description) },
-        trailingContent = { Switch(checked, onCheckedChange = null) }
+        trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) }
     )
 }
 
@@ -161,10 +176,10 @@ fun TrailBottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MapTypeSelector(selected: MapType, onSelect: (MapType) -> Unit, modifier: Modifier = Modifier) {
+fun MapTypeSelector(selected: MapType, onSelect: (MapType) -> Unit, modifier: Modifier = Modifier, available: Set<MapType> = MapType.entries.toSet()) {
     SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         MapType.entries.forEachIndexed { index, type ->
-            SegmentedButton(selected = type == selected, onClick = { onSelect(type) },
+            SegmentedButton(selected = type == selected, onClick = { onSelect(type) }, enabled = type in available,
                 shape = SegmentedButtonDefaults.itemShape(index, MapType.entries.size), icon = {}, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(type.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }

@@ -17,12 +17,19 @@ fun ActiveNavigation(model: TrailboundViewModel, onEnd: () -> Unit, onLocation: 
     val active = model.active ?: return
     var settings by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf(false) }
+    val offlineTrail = active.trail ?: model.offline.trails[active.offlineAreaId]
+    val available = model.offline.availableTypes(offlineTrail)
+    val offlineReady = available.isNotEmpty()
+    val downloadedOnly = model.downloadedMapsOnly && offlineReady
+    val mapType = if (downloadedOnly && model.mapType !in available) available.first() else model.mapType
     val map: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
-            TrailMap(route = active.trail, location = model.location, mapType = model.mapType,
+            TrailMap(route = active.trail, mapType = mapType, location = model.location, heading = model.heading, recorded = active.recordedSegments,
                 onLocate = onLocation, locating = model.locating, locationError = model.locationError, recenterRequest = model.recenterRequest,
-                downloadedOnly = model.downloadedMapsOnly, showWaypoints = model.showWaypoints,
-                onUseStandardMap = { model.setOfflineOnly(false); model.updateMapType(MapType.STANDARD) }, modifier = Modifier.fillMaxSize())
+                downloadedOnly = downloadedOnly, offlineRegion = offlineTrail?.takeIf { mapType in available }?.let { model.offline.definition(it.id, mapType) },
+                navigating = true, metric = model.metric,
+                showWaypoints = model.showWaypoints, modifier = Modifier.fillMaxSize())
             if (model.statistics == StatisticsDisplay.OVERLAY) {
                 StatsBar(model.remaining, active.distanceMeters, model.elapsed, model.metric,
                     Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 84.dp, bottom = 40.dp).widthIn(max = 540.dp))
@@ -33,7 +40,10 @@ fun ActiveNavigation(model: TrailboundViewModel, onEnd: () -> Unit, onLocation: 
         Surface {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (active.paused) "Paused" else model.trackingMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { settings = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Navigation settings") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TrailTextButton(onClick = { stats = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hike statistics") }
+                    TrailTextButton(onClick = { settings = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Navigation settings") }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilledTonalButton(onClick = { if (active.paused) model.resumeHike() else model.pauseHike() },
                         modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(if (active.paused) "Resume" else "Pause") }
@@ -51,13 +61,13 @@ fun ActiveNavigation(model: TrailboundViewModel, onEnd: () -> Unit, onLocation: 
             if (wide) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        MapTypeSelector(model.mapType, model::updateMapType, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                        MapTypeSelector(mapType, model::updateMapType, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), if (downloadedOnly) available else MapType.entries.toSet())
                         map(Modifier.weight(1f).fillMaxWidth())
                     }
                     Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) { controls() }
                 }
             } else {
-                MapTypeSelector(model.mapType, model::updateMapType, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                MapTypeSelector(mapType, model::updateMapType, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), if (downloadedOnly) available else MapType.entries.toSet())
                 map(Modifier.weight(1f).fillMaxWidth())
                 controls()
             }
@@ -65,8 +75,8 @@ fun ActiveNavigation(model: TrailboundViewModel, onEnd: () -> Unit, onLocation: 
     }
     if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, title = { Text("End this hike?") },
         text = { Text("Save this recording to Trips?") },
-        confirmButton = { TextButton(onClick = { confirmEnd = false; onEnd() }) { Text("End & save") } },
-        dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep hiking") } })
+        confirmButton = { TrailTextButton(onClick = { confirmEnd = false; onEnd() }) { Text("End & save") } },
+        dismissButton = { TrailTextButton(onClick = { confirmEnd = false }) { Text("Keep hiking") } })
     if (settings) TrailBottomSheet(onDismiss = { settings = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text("Navigation settings", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.headlineMedium)
@@ -78,9 +88,17 @@ fun ActiveNavigation(model: TrailboundViewModel, onEnd: () -> Unit, onLocation: 
                     Text(display.label, Modifier.padding(start = 12.dp))
                 }
             }
-            SettingRow("Show waypoints", "Start and end of the mapped path", model.showWaypoints, model::setWaypoints)
-            SettingRow("Downloaded maps only", "Use saved map tiles", model.downloadedMapsOnly, model::setOfflineOnly)
-            Text("Keep the app open to record.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingRow("Show waypoints", "Route endpoints and mapped places", model.showWaypoints, model::setWaypoints)
+            SettingRow("Downloaded maps only", if (offlineReady) "Use this area's saved ${mapType.takeIf { it in available }?.label ?: available.first().label} map" else "Download a map in Trail details",
+                model.downloadedMapsOnly && offlineReady, model::setOfflineOnly, enabled = offlineReady)
+            offlineTrail?.let { model.offline.state(it, mapType) }?.let { OfflineStatus(it, Modifier.padding(horizontal = 20.dp)) }
+            Text("Recording continues with the screen locked. Use the recording notification to pause or finish.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (stats) TrailBottomSheet(onDismiss = { stats = false }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Hike statistics", style = MaterialTheme.typography.headlineMedium)
+            HikeStatistics(active, model.elapsed, model.metric)
         }
     }
 }

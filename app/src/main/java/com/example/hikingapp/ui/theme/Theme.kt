@@ -3,28 +3,34 @@ package com.example.hikingapp.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val LightColors = lightColorScheme(
-    primary = Forest, onPrimary = Color.White, primaryContainer = PaleGreen, onPrimaryContainer = Ink,
-    secondary = Forest, onSecondary = Color.White, secondaryContainer = PaleGreen, onSecondaryContainer = Ink,
-    tertiary = Forest, background = Paper, onBackground = Ink, surface = Color.White, onSurface = Ink,
-    surfaceVariant = Color(0xFFEDF1EB), onSurfaceVariant = Color(0xFF4A554E),
-    outline = Color(0xFF6D7B70), outlineVariant = Color(0xFFD6DED4),
-    surfaceContainer = Color(0xFFEDF2EB), surfaceContainerLow = Color.White,
-    surfaceContainerHigh = Color(0xFFE7EDE4), surfaceContainerHighest = Color(0xFFDFE7DC)
-)
+private fun trailColors(dark: Boolean): ColorScheme {
+    val background = if (dark) Color.Black else Color.White
+    val foreground = if (dark) Color.White else Color.Black
+    return lightColorScheme(
+        primary = Orange, onPrimary = Color.Black, primaryContainer = Orange, onPrimaryContainer = Color.Black,
+        inversePrimary = Orange,
+        secondary = foreground, onSecondary = background, secondaryContainer = Orange, onSecondaryContainer = Color.Black,
+        tertiary = foreground, onTertiary = background, tertiaryContainer = background, onTertiaryContainer = foreground,
+        background = background, onBackground = foreground, surface = background, onSurface = foreground,
+        surfaceVariant = background, onSurfaceVariant = foreground, surfaceTint = Color.Transparent,
+        inverseSurface = foreground, inverseOnSurface = background,
+        error = foreground, onError = background, errorContainer = foreground, onErrorContainer = background,
+        outline = foreground, outlineVariant = foreground, scrim = Color.Black,
+        surfaceBright = background, surfaceDim = background,
+        surfaceContainer = background, surfaceContainerLowest = background, surfaceContainerLow = background,
+        surfaceContainerHigh = background, surfaceContainerHighest = background,
+        primaryFixed = Orange, primaryFixedDim = Orange, onPrimaryFixed = Color.Black, onPrimaryFixedVariant = Color.Black,
+        secondaryFixed = Orange, secondaryFixedDim = Orange, onSecondaryFixed = Color.Black, onSecondaryFixedVariant = Color.Black,
+        tertiaryFixed = Color.White, tertiaryFixedDim = Color.White, onTertiaryFixed = Color.Black, onTertiaryFixedVariant = Color.Black
+    )
+}
 
-private val DarkColors = darkColorScheme(
-    primary = Leaf, onPrimary = Color(0xFF093821), primaryContainer = Color(0xFF244D33), onPrimaryContainer = Color.White,
-    secondary = Leaf, secondaryContainer = Color(0xFF244D33), onSecondaryContainer = Color.White,
-    background = Color(0xFF101713), onBackground = Color.White, surface = Color(0xFF18211B), onSurface = Color.White,
-    surfaceVariant = Color(0xFF29372D), onSurfaceVariant = Color(0xFFCDD8CE),
-    outline = Color(0xFF9DAF9F), outlineVariant = Color(0xFF3A4A3E),
-    surfaceContainer = Color(0xFF1D2921), surfaceContainerLow = Color(0xFF18211B),
-    surfaceContainerHigh = Color(0xFF26332A), surfaceContainerHighest = Color(0xFF304035)
-)
+private val LightColors = trailColors(false)
+private val DarkColors = trailColors(true)
 
 @Composable
 fun HikingAppTheme(darkTheme: Boolean = false, content: @Composable () -> Unit) {
@@ -35,6 +41,7 @@ fun HikingAppTheme(darkTheme: Boolean = false, content: @Composable () -> Unit) 
             extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(16.dp),
             medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(32.dp)
         ),
-        content = content
-    )
+    ) {
+        CompositionLocalProvider(LocalTonalElevationEnabled provides false, content = content)
+    }
 }

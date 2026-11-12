@@ -29,7 +29,7 @@ fun FilterSheet(current: TrailFilters, metric: Boolean, onApply: (TrailFilters) 
                 Column {
                     Text("Sort by", style = MaterialTheme.typography.titleMedium)
                     Box {
-                        OutlinedButton(onClick = { sortMenu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        TrailOutlinedButton(onClick = { sortMenu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(draft.sort.label, Modifier.weight(1f)); Text("▾")
                         }
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -49,11 +49,9 @@ fun FilterSheet(current: TrailFilters, metric: Boolean, onApply: (TrailFilters) 
                     }
                 }
                 FilterSlider("Trail length", draft.length, lengths) { draft = draft.copy(length = it) }
-                FilterSlider("Trailhead distance", draft.distance, distances) { draft = draft.copy(distance = it) }
-                Text("Straight-line distance from your location.",
-                    style = MaterialTheme.typography.bodySmall)
-                SettingRow("Downloaded only", "Show trails with a verified offline map", draft.downloadedOnly) { draft = draft.copy(downloadedOnly = it) }
-                TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (more) "Fewer filters ▴" else "More filters ▾") }
+                FilterSlider("Distance from me", draft.distance, distances) { draft = draft.copy(distance = it) }
+                SettingRow("Downloaded only", "Show trails with a verified offline map", draft.downloadedOnly, { draft = draft.copy(downloadedOnly = it) })
+                TrailTextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (more) "Fewer filters ▴" else "More filters ▾") }
                 if (more) {
                     Column {
                         Text("Route type", style = MaterialTheme.typography.titleMedium)
@@ -68,7 +66,7 @@ fun FilterSheet(current: TrailFilters, metric: Boolean, onApply: (TrailFilters) 
                 Spacer(Modifier.height(8.dp))
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { draft = TrailFilters() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Reset all") }
+                TrailOutlinedButton(onClick = { draft = TrailFilters() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Reset all") }
                 Button(onClick = { onApply(draft) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Apply") }
             }
         }
@@ -80,9 +78,10 @@ private fun FilterSlider(title: String, selected: Int, choices: List<String>, on
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(choices[selected], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(choices[selected], style = MaterialTheme.typography.labelLarge)
         }
         Slider(value = selected.toFloat(), onValueChange = { onSelect(it.roundToInt()) }, valueRange = 0f..4f, steps = 3,
+            colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.onSurface, inactiveTickColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = title; stateDescription = choices[selected] })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(choices.first(), style = MaterialTheme.typography.labelSmall)

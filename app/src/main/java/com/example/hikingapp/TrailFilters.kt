@@ -1,7 +1,7 @@
 package com.example.hikingapp
 
 enum class TrailSort(val label: String) {
-    NEAREST("Nearest trailhead"), SHORTEST("Shortest"), EASIEST("Easiest"), LEAST_ELEVATION("Least elevation gain")
+    NEAREST("Nearest to me"), SHORTEST("Shortest"), EASIEST("Easiest"), LEAST_ELEVATION("Least elevation gain")
 }
 
 data class TrailFilters(
@@ -16,14 +16,15 @@ data class TrailFilters(
     val radiusMeters get() = listOf(null, 5.0, 10.0, 25.0, 50.0)[distance]?.times(1609.344)
 }
 
-fun filterTrails(trails: List<Trail>, filters: TrailFilters, query: String, location: Coordinates?): List<Trail> {
+fun filterTrails(trails: List<Trail>, filters: TrailFilters, query: String, location: Coordinates?, downloaded: Set<String> = emptySet()): List<Trail> {
+    val distances = if (location != null) trails.associate { it.id to it.distanceFrom(location) } else emptyMap()
     val filtered = trails.filter { trail ->
         val miles = trail.lengthMeters?.div(1609.344)
-        val headDistance = location?.let { here -> trail.trailhead?.let { here.distanceTo(it) } }
+        val headDistance = distances[trail.id]
         trail.name.contains(query.trim(), ignoreCase = true) &&
             (filters.difficulty == null || trail.difficulty == filters.difficulty) &&
             (filters.routeType == null || trail.routeType == filters.routeType) &&
-            !filters.downloadedOnly &&
+            (!filters.downloadedOnly || trail.id in downloaded) &&
             (filters.radiusMeters == null || (headDistance != null && headDistance <= filters.radiusMeters!!)) &&
             when (filters.length) {
                 1 -> miles != null && miles < 2
@@ -34,11 +35,9 @@ fun filterTrails(trails: List<Trail>, filters: TrailFilters, query: String, loca
             }
     }
     return when (filters.sort) {
-        TrailSort.NEAREST -> filtered.sortedWith(compareBy<Trail> {
-            location?.let { here -> it.trailhead?.let { head -> here.distanceTo(head) } } ?: Double.MAX_VALUE
-        }.thenBy { location?.distanceTo(it.coordinates) ?: Double.MAX_VALUE })
+        TrailSort.NEAREST -> filtered.sortedBy { distances[it.id] ?: Double.MAX_VALUE }
         TrailSort.SHORTEST -> filtered.sortedBy { it.lengthMeters ?: Double.MAX_VALUE }
         TrailSort.EASIEST -> filtered.sortedBy { it.difficulty?.ordinal ?: Int.MAX_VALUE }
-        TrailSort.LEAST_ELEVATION -> filtered.sortedBy { it.elevationGain ?: Double.MAX_VALUE }
+        TrailSort.LEAST_ELEVATION -> filtered.sortedBy { it.gain ?: Double.MAX_VALUE }
     }
 }
