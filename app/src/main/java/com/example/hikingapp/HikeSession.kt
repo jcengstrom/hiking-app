@@ -21,7 +21,8 @@ data class HikeSession(
     val track: List<TrackPoint> = emptyList(),
     val paceDistance: Double = 0.0,
     val paceMillis: Long = 0,
-    val offlineAreaId: String? = trail?.id
+    val offlineAreaId: String? = trail?.id,
+    val navigation: HikeProgress = HikeProgress()
 ) {
     val name get() = trail?.name ?: "Free hike"
     val paused get() = runningSince == null
@@ -57,6 +58,8 @@ data class HikeSession(
 
     fun toJson(now: Long): JSONObject = JSONObject().put("trail", trail?.toJson()).put("startedAt", startedAt)
         .put("offlineAreaId", offlineAreaId)
+        .put("navigation", JSONObject().put("distanceAtStart", navigation.distanceAtStart)
+            .put("furthestMeters", navigation.furthestMeters).put("end", navigation.end.name).put("reversed", navigation.reversed))
         .put("elapsedMillis", elapsedAt(now)).put("distanceMeters", distanceMeters)
         .put("movingMillis", movingMillis).put("minElevation", minElevation).put("maxElevation", maxElevation)
         .put("altitudeReference", altitudeReference).put("fastestPace", fastestPace).put("slowestPace", slowestPace)
@@ -74,7 +77,12 @@ fun sessionFromJson(json: String): HikeSession? = runCatching {
             track = List(track.length()) { index -> track.getJSONArray(index).let { point ->
                 TrackPoint(Coordinates(point.getDouble(0), point.getDouble(1)), point.getLong(2),
                     point.optDouble(3).takeIf { value -> value.isFinite() }, point.getInt(4))
-            } }, offlineAreaId = it.textOrNull("offlineAreaId") ?: it.optJSONObject("trail")?.optString("id"))
+            } }, offlineAreaId = it.textOrNull("offlineAreaId") ?: it.optJSONObject("trail")?.optString("id"),
+            navigation = it.optJSONObject("navigation")?.let { progress ->
+                HikeProgress(progress.numberOrNull("distanceAtStart"), progress.numberOrNull("furthestMeters") ?: 0.0,
+                    TrailEnd.entries.find { end -> end.name == progress.optString("end") } ?: TrailEnd.AHEAD,
+                    reversed = progress.optBoolean("reversed"))
+            } ?: HikeProgress())
     }
 }.getOrNull()
 

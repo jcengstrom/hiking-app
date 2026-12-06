@@ -198,5 +198,5 @@ fun StatsBar(remaining: Double?, completed: Double?, elapsed: Long, metric: Bool
     }
 }
 
-fun trailSummary(trail: Trail): String = listOfNotNull(trail.difficulty?.label, trail.routeType?.label)
+fun trailSummary(trail: Trail): String = listOfNotNull(trail.difficulty?.label, trail.resolvedRouteType?.label)
     .joinToString(" · ").ifEmpty { trail.kind }

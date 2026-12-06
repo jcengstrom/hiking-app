@@ -1,56 +1,54 @@
-# hiking-app
-Hiking app group project for CSCI 5250 -- Human Centered Computing
+# Trailbound
 
-## Trailbound Android prototype
+Trailbound is an Android app for finding hiking trails, downloading maps before losing cell service, and recording a hike from start to finish. Hikers can compare routes by distance, difficulty, and elevation before heading out, then review their recorded path and stats afterward.
 
-Open this repository folder in Android Studio, let Gradle sync, and run the app on an emulator or Android device running Android 10 or later. Install Android SDK 36 if prompted.
+## See Trailbound in action
 
-The prototype includes nearby trail search, automatic map-area searches, filters, trail details with elevation profiles, saved trails, hike recording, trip statistics, dark appearance, and metric units. Start a designated hike or record freely from the Explore map. It uses MapLibre, OpenFreeMap, OpenStreetMap, USGS, and OpenTopoData without API keys.
+| Explore nearby trails | Preview a route | Record and save a hike |
+| :---: | :---: | :---: |
+| <img src="docs/media/explore.png" alt="Trailbound’s Explore map showing nearby trail lines and markers" width="220" /> | <img src="docs/media/trail-details.png" alt="Coyote Trail details showing the route, map download button, distance, and elevation gain" width="220" /> | <img src="docs/media/trailbound-demo.gif" alt="Animated walkthrough showing trail details, live GPS tracking, and a completed hike in Trips" width="220" /> |
 
-For nearby results, allow location access and use the map's centering button. On an emulator, set a location in Extended Controls. North American searches use a regional OpenStreetMap Overpass service, with other public services and USGS as fallbacks. Recent search areas are cached on the device. New searches and map downloads need internet access, and public service availability can vary.
+The walkthrough uses cached OpenStreetMap trail data and simulated GPS on an Android emulator. [Open the full-size demo](docs/media/trailbound-demo.gif)
 
-Standard, USGS topographic, and USGS satellite maps can be downloaded from Trail details in supported areas. Before starting a hike, choose a downloaded or online map. Navigation marks the saved area boundary and shows whether you are inside or outside it. A direction arrow follows GPS movement. Recording continues through a foreground location service when the screen is locked or the app is in the background; Android force-stop ends the service.
+## Main features
 
-Trail results can represent incomplete mapped segments, and some metadata is missing. Elevation profiles depend on the source terrain data; recorded elevation and pace depend on GPS quality. Saved trails, downloaded maps, and trips stay on the device.
+- **Find a trail.** Browse a map or list, search by trail name or place, and filter by difficulty, route type, or length.
+- **Plan the hike.** Preview the route, check trailhead coordinates and mapped waypoints, view an elevation profile when data is available, and save favorites.
+- **Download maps for offline use.** Save a map around a selected trail before leaving coverage. Choose from Standard, Topographic, and Satellite styles. Topographic and Satellite use U.S. coverage from USGS.
+- **Follow and record a hike.** See the planned route, your GPS position, and remaining distance as you go. Pause or resume recording from the app or its notification, including when the screen is locked.
+- **Review the trip.** Open Trips to see the recorded path, elapsed time, distance, pace, and elevation statistics where available.
 
-## Apps To Investigate (manually):
-- AllTrails - iOS, Android
-- Gaia GPS - iOS, Android
-- Hiking Project - iOS, Android
-- FarOut - iOS, Android
-- Avenza Maps - iOS, Android
-- CalTopo - iOS, Android
-- Komoot - iOS, Android
-- Wikiloc - iOS, Android
-- HiiKER - iOS, Android
-- Outdooractive - iOS, Android
-- onX Backcountry - iOS, Android
-- Trailforks - iOS, Android
-- Footpath Route Planner - iOS, Android
-- OS Maps - iOS, Android
-- Topo GPS - iOS, Android
-- MapOut - iOS
-- Locus Map - Android
-- OsmAnd - iOS, Android
-- Organic Maps - iOS, Android
-- MAPS.ME - iOS, Android
-- Google Maps - iOS, Android
-- Google Earth - iOS, Android
-- Garmin Explore - iOS, Android
-- National Park Service - iOS, Android
-- WTA Trailblazer - iOS, Android
-- Peakbagger - iOS, Android
-- PeakFinder - iOS, Android
-- PeakVisor - iOS, Android
-- Spyglass - iOS, Android
-- Cairn - iOS, Android
-- Strava - iOS, Android
-- Relive - iOS, Android
-- Recreation.gov - iOS, Android
-- Windy.com - iOS, Android
-- Avalanche Forecasts - iOS, Android
-- Seek by iNaturalist - iOS, Android
-- iNaturalist - iOS, Android
-- Merlin Bird ID - iOS, Android
-- PlantNet - iOS, Android
-- Star Walk 2 Pro - iOS, Android
+## How it works
+
+Trailbound uses Kotlin, Jetpack Compose, and Material 3 for the Android UI, MapLibre Native for maps, and OkHttp for network requests.
+
+- Trail discovery caches area searches on the device and falls back from OpenStreetMap data to USGS trail data where available. [Trail search code](app/src/main/java/com/example/hikingapp/NearbyTrails.kt)
+- Offline maps download the area around a route for each selected map style so hikers can view it without a data connection. [Offline map code](app/src/main/java/com/example/hikingapp/OfflineMaps.kt)
+- A foreground location service collects GPS points in the background. Route logic estimates progress along the planned path. [Hike recording service](app/src/main/java/com/example/hikingapp/HikeRecordingService.kt), [Route logic](app/src/main/java/com/example/hikingapp/HikeNavigation.kt)
+
+## Project contributions
+
+I designed, built, and tested Trailbound as a solo project. I built the Android UI, integrated trail and elevation data, and implemented offline maps, GPS navigation, and hike recording. I wrote the unit tests for trail filtering, route classification, and navigation.
+
+## Get started
+
+1. Clone the repository from GitHub’s **Code** menu and open the project root in Android Studio.
+2. Install **Android SDK Platform 36**, set the Gradle JDK to **17** or use the JDK bundled with a compatible Android Studio, and sync the project. [Android Gradle Plugin compatibility](https://developer.android.com/build/releases/agp-9-0-0-release-notes)
+3. Run the **app** configuration on an Android 10 (API 29) or newer device or emulator. Grant location access to find trails near you and record a hike.
+4. With an internet connection, open **Explore**, choose a trail, and use **Download maps** in its details to prepare for offline use.
+
+Run the unit tests from the project root. [Test source](app/src/test/java/com/example/hikingapp)
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+Use this command in Windows PowerShell.
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest
+```
+
+## Data credits
+
+Trail and map data come from OpenStreetMap and the U.S. Geological Survey. OpenFreeMap provides the standard basemap, and OpenTopoData provides elevation samples. [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [USGS The National Map](https://www.usgs.gov/programs/national-geospatial-program/national-map), [OpenFreeMap](https://openfreemap.org/), [OpenTopoData](https://www.opentopodata.org/)

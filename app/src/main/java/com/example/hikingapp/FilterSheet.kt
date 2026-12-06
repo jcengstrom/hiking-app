@@ -49,6 +49,8 @@ fun FilterSheet(current: TrailFilters, metric: Boolean, onApply: (TrailFilters) 
                     }
                 }
                 FilterSlider("Trail length", draft.length, lengths) { draft = draft.copy(length = it) }
+                SettingRow("Show short paths", "Include mapped paths under ${if (metric) "${SHORT_PATH_METERS.toInt()} m" else "¼ mi"}",
+                    draft.showShortPaths, { draft = draft.copy(showShortPaths = it) })
                 FilterSlider("Distance from me", draft.distance, distances) { draft = draft.copy(distance = it) }
                 SettingRow("Downloaded only", "Show trails with a verified offline map", draft.downloadedOnly, { draft = draft.copy(downloadedOnly = it) })
                 TrailTextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (more) "Fewer filters ▴" else "More filters ▾") }

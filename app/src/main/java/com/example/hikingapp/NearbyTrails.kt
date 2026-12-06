@@ -19,7 +19,7 @@ class NearbyTrails(context: Context) {
     private val mutex = Mutex()
     private val cooldown = mutableMapOf<String, Long>()
 
-    suspend fun load(location: Coordinates, radius: Double = 10_000.0, onCached: suspend (List<Trail>) -> Unit = {}): List<Trail> = withContext(Dispatchers.IO) { mutex.withLock {
+    suspend fun load(location: Coordinates, radius: Double = 10_000.0, retry: Boolean = false, onCached: suspend (List<Trail>) -> Unit = {}): List<Trail> = withContext(Dispatchers.IO) { mutex.withLock {
         if (!restored) {
             restored = true
             runCatching {
@@ -69,7 +69,7 @@ class NearbyTrails(context: Context) {
             listOf("https://ovp.dresel.systems/api-na/interpreter", "https://overpass.private.coffee/api/interpreter")
         else listOf("https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter")
         for (endpoint in endpoints) {
-            if ((cooldown[endpoint] ?: 0) > System.currentTimeMillis()) continue
+            if (!retry && (cooldown[endpoint] ?: 0) > System.currentTimeMillis()) continue
             try {
                 val response = TrailNetwork.search(endpoint, query)
                 val trails = parse(response, center, searchRadius.toDouble())
@@ -80,7 +80,8 @@ class NearbyTrails(context: Context) {
                 failure = exception
             }
         }
-        if (center.latitude in 18.0..72.0 && center.longitude in -180.0..-60.0 && (cooldown[USGS_TRAILS_URL] ?: 0) <= now) {
+        if (center.latitude in 18.0..72.0 && center.longitude in -180.0..-60.0 &&
+            (retry || (cooldown[USGS_TRAILS_URL] ?: 0) <= now)) {
             try {
                 val trails = usgsTrails(center, searchRadius.toDouble())
                 val nearby = within(trails, location, radius)
@@ -126,7 +127,6 @@ class NearbyTrails(context: Context) {
                 segments.any { (routeProgress(it, point.point)?.first ?: Double.MAX_VALUE) <= 40 }
             }.distinctBy { it.point }
             val gaps = missing || segments.size > 1
-            val loop = !gaps && segments.single().let { it.size > 2 && it.first() == it.last() }
             val difficulty = when (tags.optString("sac_scale")) {
                 "hiking" -> Difficulty.EASY
                 "mountain_hiking" -> Difficulty.MODERATE
@@ -135,7 +135,6 @@ class NearbyTrails(context: Context) {
             }
             return Trail(id, name, nearest.latitude, nearest.longitude, if (route) "Hiking route" else "Mapped trail segment",
                 segments = segments, difficulty = difficulty,
-                routeType = if (loop) RouteType.LOOP else null,
                 elevationGain = tagMeters(tags.textOrNull("ascent")), elevationLoss = tagMeters(tags.textOrNull("descent")),
                 trailhead = nearby.firstOrNull { it.kind == "Trailhead" }?.point,
                 surface = tags.textOrNull("surface")?.replace('_', ' '), description = tags.textOrNull("description"),
@@ -161,7 +160,8 @@ class NearbyTrails(context: Context) {
                 ids += member.getLong("ref")
                 if (member.optString("role") == "backward") geometry.reversed() else geometry
             }
-            val trail = makeTrail("relation/${relation.getLong("id")}", tags, joinSegments(segments), true, missing)
+            val paths = if (segments.size > ids.size) joinRouteSegments(segments) else joinSegments(segments)
+            val trail = makeTrail("relation/${relation.getLong("id")}", tags, paths, true, missing)
             if (trail != null) usedWays += ids
             trail
         }
@@ -200,6 +200,24 @@ class NearbyTrails(context: Context) {
         val number = parts.firstOrNull()?.toDoubleOrNull()?.takeIf { it >= 0 } ?: return null
         return when (parts.getOrNull(1)) { null, "m" -> number; "ft" -> number * 0.3048; else -> null }
     }
+}
+
+internal fun joinRouteSegments(segments: List<List<Coordinates>>): List<List<Coordinates>> {
+    val first = segments.firstOrNull() ?: return emptyList()
+    fun join(initial: List<Coordinates>): List<Coordinates>? {
+        val path = initial.toMutableList()
+        for (segment in segments.drop(1)) {
+            val next = when (path.last()) {
+                segment.first() -> segment
+                segment.last() -> segment.asReversed()
+                else -> return null
+            }
+            path.addAll(next.drop(1))
+        }
+        return path
+    }
+    val ordered = join(first) ?: join(first.asReversed())
+    return if (ordered == null) joinSegments(segments) else listOf(ordered)
 }
 
 fun joinSegments(segments: List<List<Coordinates>>): List<List<Coordinates>> {

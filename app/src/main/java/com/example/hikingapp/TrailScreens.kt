@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -79,7 +80,7 @@ fun ExploreScreen(model: TrailboundViewModel, locate: () -> Unit, onOpen: (Trail
             if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             model.error?.let {
                 InfoNotice(it)
-                TrailTextButton(onClick = { model.searchCenter?.let { center -> model.searchArea(center, model.searchLabel) } }) { Text("Retry trail search") }
+                TrailTextButton(onClick = model::retrySearch) { Text("Retry trail search") }
             }
         }
     }
@@ -255,8 +256,8 @@ fun TrailDetails(trail: Trail, model: TrailboundViewModel, onLocation: () -> Uni
 }
 
 @Composable
-fun TripsScreen(model: TrailboundViewModel, onResume: () -> Unit, onExplore: () -> Unit) {
-    var selected by remember { mutableStateOf<HikeSession?>(null) }
+fun TripsScreen(model: TrailboundViewModel, onResume: () -> Unit, onLocation: () -> Unit, onExplore: () -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Text("Your trips", style = MaterialTheme.typography.headlineLarge) }
         model.active?.let { active ->
@@ -276,7 +277,7 @@ fun TripsScreen(model: TrailboundViewModel, onResume: () -> Unit, onExplore: () 
         } else {
             item { Text("Completed recordings", style = MaterialTheme.typography.titleLarge) }
             items(model.trips, key = { it.startedAt }) { trip ->
-                Card(onClick = { selected = trip }, shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                Card(onClick = { selected = trip.startedAt }, shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(trip.name, style = MaterialTheme.typography.titleLarge)
@@ -291,12 +292,12 @@ fun TripsScreen(model: TrailboundViewModel, onResume: () -> Unit, onExplore: () 
             }
         }
     }
-    selected?.let { trip -> TrailBottomSheet(onDismiss = { selected = null }) {
+    model.trips.firstOrNull { it.startedAt == selected }?.let { trip -> TrailBottomSheet(onDismiss = { selected = null }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(trip.name, style = MaterialTheme.typography.headlineMedium)
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(trip.startedAt)), style = MaterialTheme.typography.bodySmall)
             TrailMap(route = trip.trail, center = trip.track.firstOrNull()?.point, mapType = model.mapType, recorded = trip.recordedSegments, location = model.location,
-                onLocate = { model.locate(false) }, recenterRequest = model.recenterRequest,
+                onLocate = onLocation, locating = model.locating, locationError = model.locationError, recenterRequest = model.recenterRequest,
                 modifier = Modifier.fillMaxWidth().height(220.dp))
             Text(if (trip.trail == null) "Black: recorded path" else "Orange: planned route · Black: recorded path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HikeStatistics(trip, trip.elapsedMillis, model.metric)

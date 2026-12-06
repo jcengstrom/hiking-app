@@ -20,6 +20,7 @@ class HikeRecorder private constructor(context: Context) {
     var message by mutableStateOf("Waiting for GPS"); private set
     var serviceRunning = false
     private var lastFix: LocationFix? = null
+    private var lastLocationTime = Long.MIN_VALUE
     private var segment = 0
 
     fun start(trail: Trail?, offlineAreaId: String?) {
@@ -28,6 +29,7 @@ class HikeRecorder private constructor(context: Context) {
         elapsed = 0
         remaining = null
         heading = null
+        lastLocationTime = Long.MIN_VALUE
         checkpoint()
     }
 
@@ -62,36 +64,63 @@ class HikeRecorder private constructor(context: Context) {
 
     fun tick() { elapsed = active?.elapsedAt(SystemClock.elapsedRealtime()) ?: 0 }
 
+    fun acknowledgeTrailEnd() {
+        val hike = active?.takeIf { it.navigation.end == TrailEnd.REACHED } ?: return
+        active = hike.copy(navigation = hike.navigation.copy(end = TrailEnd.ACKNOWLEDGED))
+        checkpoint()
+    }
+
     fun gap(reason: String) {
         if (lastFix != null) segment++
         lastFix = null
         remaining = null
+        heading = null
         message = reason
     }
 
     fun accept(fix: LocationFix) {
-        if (active?.paused != false || SystemClock.elapsedRealtime() - fix.timeMillis !in 0L..30_000L) return
-        location = fix.point
+        var hike = active?.takeUnless { it.paused } ?: return
+        if (SystemClock.elapsedRealtime() - fix.timeMillis !in 0L..30_000L || fix.timeMillis <= lastLocationTime) return
+        val previousLocationTime = lastLocationTime
+        lastLocationTime = fix.timeMillis
         if (!fix.accuracy.isFinite() || fix.accuracy > 50 || fix.accuracy <= 0) {
+            location = fix.point
             gap("Approximate location · timer running")
         } else {
             val previous = lastFix
-            val distance = previous?.point?.distanceTo(fix.point)
-            val seconds = previous?.let { (fix.timeMillis - it.timeMillis) / 1000.0 }
-            when {
-                previous == null -> { active = active?.record(fix, null, segment); lastFix = fix; heading = fix.bearing ?: heading }
-                seconds == null || seconds <= 0 -> return
-                seconds > 30 || (distance ?: 0.0) / seconds > 4 -> { gap("Waiting for GPS · timer running"); tick(); checkpoint(); return }
-                distance != null && distance >= maxOf(5.0, (fix.accuracy + previous.accuracy) / 2.0) -> {
-                    active = active?.record(fix, previous, segment)
-                    heading = fix.bearing ?: previous.point.bearingTo(fix.point)
-                    lastFix = fix
+            val moved = previous?.let {
+                val distance = it.point.distanceTo(fix.point)
+                val seconds = (fix.timeMillis - it.timeMillis) / 1000.0
+                val uncertainty = (fix.accuracy + it.accuracy).coerceAtMost(20f)
+                if (fix.timeMillis - previousLocationTime > 30_000 || (seconds <= 30 && distance > 4 * seconds + uncertainty)) {
+                    gap("Waiting for GPS · timer running")
+                    tick()
+                    checkpoint()
+                    return
                 }
-                fix.bearing != null -> heading = fix.bearing
+                distance >= maxOf(5.0, (fix.accuracy + it.accuracy) / 2.0)
+            } ?: false
+            location = fix.point
+            val recordingPrevious = previous?.takeIf { fix.timeMillis - it.timeMillis <= 30_000L }
+            if (recordingPrevious == null || moved) {
+                if (recordingPrevious == null && previous != null) segment++
+                hike = hike.record(fix, recordingPrevious, segment)
+                lastFix = fix
             }
-            remaining = active?.trail?.takeUnless { it.hasGaps }?.let { remainingOnRoute(it.path, fix.point) }
-            val onRoute = active?.trail?.segments?.any { (routeProgress(it, fix.point)?.first ?: Double.MAX_VALUE) <= 60 } == true
-            message = if (active?.trail == null || onRoute) "Recording · GPS ±${fix.accuracy.toInt()} m" else "Off route · timer running"
+            val bearing = fix.bearing ?: recordingPrevious?.takeIf { moved }?.point?.bearingTo(fix.point)
+            if (bearing != null) heading = smoothHeading(heading, bearing)
+
+            val route = hike.trail?.navigationRoute
+            if (route != null) {
+                val progress = route.advance(hike.navigation, fix, hike.distanceMeters ?: 0.0)
+                if (progress != hike.navigation) hike = hike.copy(navigation = progress)
+                remaining = if (progress.end != TrailEnd.AHEAD) 0.0 else {
+                    remainingOnRoute(route.pathFor(progress.reversed), fix.point, near = progress.furthestMeters.takeIf { progress.reachedStart })
+                }
+            }
+            active = hike
+            val onRoute = hike.trail?.segments?.any { (routeProgress(it, fix.point)?.first ?: Double.MAX_VALUE) <= 60 } == true
+            message = if (hike.trail == null || onRoute) "Recording · GPS ±${fix.accuracy.toInt()} m" else "Off route · timer running"
         }
         tick()
         checkpoint()

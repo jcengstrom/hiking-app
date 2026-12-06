@@ -49,6 +49,7 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
     val heading get() = recorder.heading
     val trackingMessage get() = recorder.message
     private var searchJob: Job? = null
+    private var lastSearch: (suspend (Boolean) -> List<Trail>)? = null
     private var searchVersion = 0
     private var elevationJob: Job? = null
     private var lastSearchRadius = 10_000.0
@@ -56,7 +57,7 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
     val visibleTrails: List<Trail> by derivedStateOf {
         val candidates = if (filters.downloadedOnly) (saved + offline.trails.values).distinctBy { it.id } else trails
         val ready = candidates.filter { offline.isReady(it) }.map { it.id }.toSet()
-        filterTrails(candidates, filters, if (showMap) "" else query, location, ready)
+        filterTrails(candidates, filters, if (showMap) "" else query, location, ready, saved.map { it.id }.toSet())
     }
     val searchRadius get() = filters.radiusMeters ?: if (showMap) viewportRadius else 10_000.0
 
@@ -71,12 +72,13 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
         saved = if (saved.any { it.id == trail.id }) saved.filterNot { it.id == trail.id } else saved + trail
         preferences.edit { putString("saved_trails", encodeTrails(saved)) }
     }
-    fun download(trail: Trail, type: MapType) {
+    fun download(trail: Trail, types: Set<MapType>) {
+        if (types.isEmpty()) return
         if (saved.none { it.id == trail.id }) {
             saved = saved + trail
             preferences.edit { putString("saved_trails", encodeTrails(saved)) }
         }
-        offline.download(trail, type)
+        types.forEach { offline.download(trail, it) }
     }
     fun openTrail(trail: Trail) {
         elevationJob?.cancel()
@@ -139,13 +141,13 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
         searchCenter = center
         searchLabel = label
         lastSearchRadius = radius
-        search { loadTrails(center, radius) }
+        search { retry -> loadTrails(center, radius, retry) }
     }
     @Suppress("DEPRECATION")
     fun searchPlace() {
         val place = query.trim()
         if (place.isEmpty()) return
-        search {
+        search { retry ->
             if (!Geocoder.isPresent()) throw IllegalStateException("Use the map to search an area.")
             val match = withContext(Dispatchers.IO) { Geocoder(getApplication()).getFromLocationName(place, 1)?.firstOrNull() }
                 ?: throw IllegalStateException("No matching place. Try a city or search the map.")
@@ -155,28 +157,34 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
             mapZoom = 12.5
             mapFocusRequest++
             searchLabel = match.locality ?: match.featureName ?: place
-            query = ""
-            loadTrails(center, searchRadius)
+            if (query.trim() == place) query = ""
+            val radius = searchRadius
+            lastSearchRadius = radius
+            loadTrails(center, radius, retry)
         }
     }
-    private suspend fun loadTrails(center: Coordinates, radius: Double): List<Trail> {
+    fun retrySearch() {
+        if (!loading && error != null) lastSearch?.let { search(retry = true, block = it) }
+    }
+    private suspend fun loadTrails(center: Coordinates, radius: Double, retry: Boolean): List<Trail> {
         val local = (saved + offline.trails.values).distinctBy { it.id }.filter { it.distanceFrom(center) <= radius }
         fun includeSaved(results: List<Trail>) = (results + local).distinctBy { it.id }
         trails = includeSaved(trails).filter { it.distanceFrom(center) <= radius }
-        val results = nearby.load(center, radius) { cached ->
+        val results = nearby.load(center, radius, retry) { cached ->
             val results = cached.map { it.copy(elevation = elevations.cached(it)) }
             withContext(Dispatchers.Main) { trails = includeSaved(results) }
         }
         return includeSaved(results)
     }
-    private fun search(block: suspend () -> List<Trail>) {
+    private fun search(retry: Boolean = false, block: suspend (Boolean) -> List<Trail>) {
+        lastSearch = block
         searchJob?.cancel()
         val version = ++searchVersion
         searchJob = viewModelScope.launch {
             loading = true
             error = null
             try {
-                val results = block()
+                val results = block(retry)
                 trails = withContext(Dispatchers.IO) { results.map { it.copy(elevation = elevations.cached(it)) } }
             }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -208,6 +216,8 @@ class TrailboundViewModel(application: Application) : AndroidViewModel(applicati
             Intent(getApplication(), HikeRecordingService::class.java).setAction(HikeRecordingService.PAUSE))
         else recorder.pause()
     }
+    fun acknowledgeTrailEnd() = recorder.acknowledgeTrailEnd()
+
     fun endHike() {
         if (recorder.serviceRunning) getApplication<Application>().startService(
             Intent(getApplication(), HikeRecordingService::class.java).setAction(HikeRecordingService.END))

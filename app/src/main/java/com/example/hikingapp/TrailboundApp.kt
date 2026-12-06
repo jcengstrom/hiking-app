@@ -156,12 +156,12 @@ fun TrailboundApp(model: TrailboundViewModel = viewModel(), recordingRequest: In
                 Box(Modifier.widthIn(max = if (screen == "Navigation" || mapExplore) 1400.dp else 800.dp).fillMaxSize()) {
                     when {
                         screen == "Navigation" && model.active != null -> ActiveNavigation(model,
-                            onEnd = { model.endHike(); screen = null; tab = "Trips" }, onLocation = locate)
+                            onEnd = { model.endHike(); screen = null; tab = "Trips" }, onLocation = locate, showEndPrompt = !settings)
                         screen == "Details" && model.detailTrail != null -> TrailDetails(model.detailTrail!!, model, locate) {
                             requestHike(model.detailTrail)
                         }
                         tab == "Saved" -> SavedScreen(model, openTrail) { tab = "Explore"; screen = null }
-                        tab == "Trips" -> TripsScreen(model, openHike) { tab = "Explore"; screen = null }
+                        tab == "Trips" -> TripsScreen(model, openHike, locate) { tab = "Explore"; screen = null }
                         else -> ExploreScreen(model, locate, openTrail, { requestHike(null) }, if (mapExplore) padding.calculateTopPadding() else 0.dp)
                     }
                 }

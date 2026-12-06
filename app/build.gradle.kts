@@ -46,4 +46,5 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.maplibre)
     implementation(libs.okhttp)
+    testImplementation(libs.junit)
 }

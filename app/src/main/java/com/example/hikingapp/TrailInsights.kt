@@ -2,12 +2,15 @@ package com.example.hikingapp
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -89,34 +92,59 @@ fun HikeStatistics(hike: HikeSession, elapsed: Long, metric: Boolean) {
 
 @Composable
 fun DownloadControls(trail: Trail, model: TrailboundViewModel) {
-    var type by remember { mutableStateOf(model.mapType) }
-    val state = model.offline.state(trail, type)
-    var confirmRemove by remember { mutableStateOf(false) }
+    var selected by remember(trail.id) { mutableStateOf(setOf(model.mapType)) }
+    var removing by remember(trail.id) { mutableStateOf<MapType?>(null) }
+    val maps = MapType.entries.associateWith { model.offline.state(trail, it) ?: OfflineMapState() }
+    val request = selected.filter { maps.getValue(it).canDownload }.toSet()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Download maps", style = MaterialTheme.typography.titleLarge)
-        MapTypeSelector(type, { type = it })
-        OfflineStatus(state ?: OfflineMapState())
-        state?.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
-        Text("${type.label} · area around this trail${if ((state?.bytes ?: 0) > 0) " · %.1f MB".format(state!!.bytes / 1_000_000.0) else ""}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Includes the mapped trail and about 1 km around it. An orange border marks the saved area during your hike.", style = MaterialTheme.typography.bodySmall)
-        model.offline.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (state?.ready != true && state?.progress == null) {
-            FilledTonalButton(onClick = { model.download(trail, type) }, enabled = !model.offline.loading && model.offline.error == null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (state == null) "Download ${type.label.lowercase()}" else "Download / retry")
+        Text("Select the map styles you want to use offline. Each download includes the trail and about 1 km around it.",
+            style = MaterialTheme.typography.bodySmall)
+        maps.forEach { (type, state) ->
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val checked = state.ready || state.progress != null || type in request
+                    Row(Modifier.weight(1f).heightIn(min = 56.dp).toggleable(
+                        value = checked, enabled = state.canDownload, role = Role.Checkbox,
+                        onValueChange = { selected = if (it) selected + type else selected - type }
+                    ), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked, onCheckedChange = null, enabled = state.canDownload)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(type.label, style = MaterialTheme.typography.titleSmall)
+                            val size = if (state.bytes > 0) " · %.1f MB".format(state.bytes / 1_000_000.0) else ""
+                            Text(state.label + size, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (!state.pending && model.offline.definition(trail.id, type) != null) {
+                        TrailTextButton(onClick = { removing = type }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (state.progress != null) "Cancel" else "Remove", Modifier.semantics {
+                                contentDescription = if (state.progress != null) "Cancel ${type.label} download" else "Remove ${type.label} map"
+                            })
+                        }
+                    }
+                }
+                state.progress?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
             }
         }
-        if (model.offline.definition(trail.id, type) != null) {
-            TrailTextButton(onClick = { confirmRemove = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (state?.progress != null) "Cancel download" else "Remove download")
-            }
+        model.offline.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        FilledTonalButton(onClick = { model.download(trail, request) },
+            enabled = request.isNotEmpty() && !model.offline.loading && model.offline.error == null,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Download selected maps")
         }
     }
-    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false }, title = { Text("Remove this map?") },
-        text = { Text("You can download it again from this trail's details.") },
-        confirmButton = { TrailTextButton(onClick = { model.offline.remove(trail.id, type); confirmRemove = false }) { Text("Remove") } },
-        dismissButton = { TrailTextButton(onClick = { confirmRemove = false }) { Text("Keep map") } })
+    removing?.let { type ->
+        val downloading = maps.getValue(type).progress != null
+        AlertDialog(onDismissRequest = { removing = null },
+            title = { Text(if (downloading) "Cancel ${type.label} download?" else "Remove ${type.label} map?") },
+            text = { Text("You can download it again from this trail's details.") },
+            confirmButton = { TrailTextButton(onClick = {
+                model.offline.remove(trail.id, type)
+                selected = selected - type
+                removing = null
+            }) { Text(if (downloading) "Cancel download" else "Remove") } },
+            dismissButton = { TrailTextButton(onClick = { removing = null }) { Text("Keep map") } })
+    }
 }
 
 @Composable

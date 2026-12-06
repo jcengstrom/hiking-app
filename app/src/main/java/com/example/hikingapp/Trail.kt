@@ -73,6 +73,11 @@ data class Trail(
     val path get() = segments.singleOrNull().orEmpty()
     val points = segments.flatten()
     val lengthMeters = segments.takeIf { it.isNotEmpty() }?.sumOf { pathLength(it) }
+    val resolvedRouteType: RouteType? by lazy {
+        if (hasGaps || routeType == RouteType.OUT_AND_BACK || routeType == RouteType.POINT_TO_POINT) routeType
+        else inferRouteType(path, lengthMeters ?: 0.0) ?: routeType
+    }
+    internal val navigationRoute by lazy { HikeRoute.from(this) }
     val canNavigate get() = (lengthMeters ?: 0.0) > 0
     val gain get() = elevation?.gain ?: elevationGain
     val loss get() = elevation?.loss ?: elevationLoss
@@ -118,41 +123,74 @@ fun pointsJson(points: List<Coordinates>) = JSONArray(points.map { JSONArray(lis
 fun readPoints(points: JSONArray) = List(points.length()) { points.getJSONArray(it).let { point -> Coordinates(point.getDouble(0), point.getDouble(1)) } }
 fun pathLength(path: List<Coordinates>) = path.zipWithNext().sumOf { (a, b) -> a.distanceTo(b) }
 
+private fun inferRouteType(path: List<Coordinates>, length: Double): RouteType? {
+    if (path.size < 2 || length <= 0 || !length.isFinite()) return null
+    val tolerance = minOf(10.0, length * 0.02)
+    if (path.first().distanceTo(path.last()) > tolerance) return RouteType.POINT_TO_POINT
+
+    val distances = DoubleArray(path.size)
+    for (index in 1..path.lastIndex) {
+        distances[index] = distances[index - 1] + path[index - 1].distanceTo(path[index])
+    }
+    val retraces = path.indices.all { index ->
+        val returnDistance = distances.last() - distances[index]
+        val match = distances.binarySearch(returnDistance)
+        val returnPoint = if (match >= 0) path[match] else {
+            val next = -match - 1
+            val fraction = (returnDistance - distances[next - 1]) / (distances[next] - distances[next - 1])
+            path[next - 1].interpolateTo(path[next], fraction)
+        }
+        path[index].distanceTo(returnPoint) <= tolerance
+    }
+    return if (retraces) RouteType.OUT_AND_BACK else RouteType.LOOP
+}
+
 fun encodeTrails(trails: List<Trail>): String = JSONArray(trails.map { it.toJson() }).toString()
 fun decodeTrails(json: String): List<Trail> = runCatching {
     val values = JSONArray(json)
     List(values.length()) { trailFromJson(values.getJSONObject(it)) }
 }.getOrDefault(emptyList())
 
-fun remainingOnRoute(path: List<Coordinates>, location: Coordinates): Double? {
-    val progress = routeProgress(path, location) ?: return null
+fun remainingOnRoute(path: List<Coordinates>, location: Coordinates, near: Double? = null): Double? {
+    val progress = routeProgress(path, location, near) ?: return null
     return if (progress.first <= 60) progress.second else null
 }
 
-fun routeProgress(path: List<Coordinates>, location: Coordinates): Pair<Double, Double>? {
+fun routeProgress(path: List<Coordinates>, location: Coordinates, near: Double? = null): Pair<Double, Double>? {
     if (path.size < 2) return null
     var nearest = Double.MAX_VALUE
     var progress = 0.0
     var length = 0.0
     val scale = cos(Math.toRadians(location.latitude))
+    val from = near?.let { (it - 65).coerceAtLeast(0.0) } ?: 0.0
+    val to = near?.plus(65) ?: Double.POSITIVE_INFINITY
+    val tolerance = if (near == null) 0.0 else 0.01
     for (index in 1 until path.size) {
         val a = path[index - 1]
         val b = path[index]
-        val ax = Math.toRadians(a.longitude - location.longitude) * scale * 6_371_000
+        val start = length
+        val segment = a.distanceTo(b)
+        length += segment
+        if (length < from || start > to) continue
+        val ax = Math.toRadians(shortestTurn(location.longitude, a.longitude)) * scale * 6_371_000
         val ay = Math.toRadians(a.latitude - location.latitude) * 6_371_000
-        val bx = Math.toRadians(b.longitude - location.longitude) * scale * 6_371_000
+        val bx = ax + Math.toRadians(shortestTurn(a.longitude, b.longitude)) * scale * 6_371_000
         val by = Math.toRadians(b.latitude - location.latitude) * 6_371_000
         val dx = bx - ax
         val dy = by - ay
         val denominator = dx * dx + dy * dy
-        val fraction = if (denominator == 0.0) 0.0 else (-(ax * dx + ay * dy) / denominator).coerceIn(0.0, 1.0)
-        val distance = hypot(ax + fraction * dx, ay + fraction * dy)
-        val segment = a.distanceTo(b)
-        if (distance < nearest) {
-            nearest = distance
-            progress = length + fraction * segment
+        val fraction = if (denominator == 0.0 || segment == 0.0) 0.0 else {
+            val minFraction = ((from - start) / segment).coerceAtLeast(0.0)
+            val maxFraction = ((to - start) / segment).coerceAtMost(1.0)
+            (-(ax * dx + ay * dy) / denominator).coerceIn(minFraction, maxFraction)
         }
-        length += segment
+        val distance = hypot(ax + fraction * dx, ay + fraction * dy)
+        val candidate = start + fraction * segment
+        val forward = near != null && abs(distance - nearest) <= tolerance && progress < near && candidate >= near
+        if (distance < nearest - tolerance || forward) {
+            nearest = distance
+            progress = candidate
+        }
     }
-    return nearest to (length - progress).coerceAtLeast(0.0)
+    return if (nearest == Double.MAX_VALUE) null else nearest to (length - progress).coerceAtLeast(0.0)
 }

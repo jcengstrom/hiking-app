@@ -17,12 +17,14 @@ data class OfflineMapState(
     val ready: Boolean = false,
     val progress: Int? = null,
     val bytes: Long = 0,
-    val message: String? = null
+    val message: String? = null,
+    val pending: Boolean = false
 ) {
+    val canDownload get() = !ready && progress == null && !pending
     val label get() = when {
+        message != null -> message
         ready -> "Ready offline"
         progress != null -> "Downloading $progress%"
-        message != null -> message
         else -> "Not downloaded"
     }
 }
@@ -48,7 +50,7 @@ class OfflineMaps(context: Context) {
                     val id = key(trail.id, type)
                     regions[id] = region
                     trails[trail.id] = trail
-                    states[id] = OfflineMapState(message = "Checking download…")
+                    states[id] = OfflineMapState(message = "Checking download…", pending = true)
                     region.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
                         override fun onStatus(status: OfflineRegionStatus?) {
                             if (status != null) update(id, region, status, false)
@@ -88,13 +90,10 @@ class OfflineMaps(context: Context) {
 
     fun download(trail: Trail, type: MapType) {
         val id = key(trail.id, type)
-        if (loading || error != null || states[id]?.progress != null || isReady(trail, type)) return
+        if (loading || error != null || state(trail, type)?.canDownload == false) return
         regions[id]?.let {
             if (covers(trail, type) && definition(trail.id, type)?.styleURL == type.styleUrl) observe(id, it)
-            else {
-                states[id] = OfflineMapState(progress = 0)
-                remove(trail.id, type) { download(trail, type) }
-            }
+            else remove(trail.id, type) { download(trail, type) }
             return
         }
         val points = trail.points.ifEmpty { listOf(trail.coordinates) }
@@ -137,12 +136,17 @@ class OfflineMaps(context: Context) {
     private fun observe(id: String, region: OfflineRegion) {
         states[id] = OfflineMapState(progress = 0, bytes = states[id]?.bytes ?: 0)
         region.setObserver(object : OfflineRegion.OfflineRegionObserver {
-            override fun onStatusChanged(status: OfflineRegionStatus) { update(id, region, status, true) }
+            private fun downloading() = regions[id] === region && states[id]?.progress != null
+            override fun onStatusChanged(status: OfflineRegionStatus) {
+                if (downloading()) update(id, region, status, true)
+            }
             override fun onError(error: OfflineRegionError) {
+                if (!downloading()) return
                 region.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 states[id] = OfflineMapState(bytes = states[id]?.bytes ?: 0, message = "Download interrupted. Retry.")
             }
             override fun mapboxTileCountLimitExceeded(limit: Long) {
+                if (!downloading()) return
                 region.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 states[id] = OfflineMapState(message = "Map storage limit reached. Remove a download.")
             }
@@ -166,6 +170,9 @@ class OfflineMaps(context: Context) {
     fun remove(trailId: String, type: MapType, onRemoved: () -> Unit = {}) {
         val id = key(trailId, type)
         val region = regions[id] ?: return
+        val previous = states[id] ?: OfflineMapState()
+        if (previous.pending) return
+        states[id] = OfflineMapState(bytes = previous.bytes, message = "Removing download…", pending = true)
         region.setDownloadState(OfflineRegion.STATE_INACTIVE)
         region.setObserver(null)
         region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
@@ -174,7 +181,9 @@ class OfflineMaps(context: Context) {
                 if (MapType.entries.none { regions.containsKey(key(trailId, it)) }) trails.remove(trailId)
                 onRemoved()
             }
-            override fun onError(error: String) { states[id] = OfflineMapState(message = "Couldn't remove download. Try again.") }
+            override fun onError(error: String) {
+                states[id] = previous.copy(progress = null, message = "Couldn't remove download. Try again.")
+            }
         })
     }
 
